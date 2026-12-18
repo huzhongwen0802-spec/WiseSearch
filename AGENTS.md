@@ -84,7 +84,7 @@ TAVILY_QUERY_CACHE_SIZE=4096
 SURVIVAL_VERIFICATION_MAX_ROWS=25
 SURVIVAL_VERIFICATION_TAVILY_RESULTS=5
 DELIVERY_ENABLE_LLM_TRANSLATION=true
-DELIVERY_TRANSLATION_MODEL=gpt-5.5
+DELIVERY_TRANSLATION_MODEL=gemini-4-neon
 DELIVERY_TRANSLATION_MAX_CELLS=240
 DELIVERY_TRANSLATION_BATCH_CELLS=18
 OPENCLI_HOMEPAGE_MAX_CALLS_PER_PROCESS=25
@@ -141,7 +141,7 @@ Semantic Scholar 默认只作为按需补充，不作为主检索上下文。不
 - `main.py`：兼容入口；转发既有的 `run_agent_task()` 和 `get_dynamic_recommendations()` 导入。
 - `expertsearch/main.py`：LangGraph 核心入口。
 - `expertsearch/state.py`：LangGraph 状态定义。关键字段为 `query -> research_data -> validation_feedback -> final_data -> excel_path`。
-- `expertsearch/agents.py`：LLM 节点、Tavily 搜索上下文、细分领域推荐。当前 LLM 使用 OpenAI 兼容接口 `ChatOpenAI(model="gpt-5.5")`。
+- `expertsearch/agents.py`：LLM 节点、Tavily 搜索上下文、细分领域推荐。当前 LLM 使用 OpenAI 兼容接口 `ChatOpenAI(model="gemini-4-neon")`。
 - `expertsearch/utils.py`：Markdown 表格解析、Excel 写出、OpenAlex/Semantic Scholar 指标增强、评分、近似去重、字段清洗。
 - `expertsearch/expert_enrichment.py`：专家信息补全层；访问个人主页、补邮箱/研究兴趣/单位/职位/教育/主要成果/合作线索。
 - `expertsearch/openalex_client.py`：OpenAlex 作者、作品、指标接口。

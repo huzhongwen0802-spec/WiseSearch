@@ -26,6 +26,7 @@ CORE_DELIVERY_COLUMNS = [
     "姓名",
     "国籍",
     "所在工作机构",
+    "机构类型",
     "职位",
     "学科领域",
     "细分领域",
@@ -34,27 +35,20 @@ CORE_DELIVERY_COLUMNS = [
     "联系方式",
     "国内合作学者",
     "国内合作单位",
-    "入选依据",
+    "所获荣誉/称号",
+    "AI+化妆品复合型人才判定",
+    "AI+化妆品复合型人才判定依据",
 ]
 
 SUPPORTING_DELIVERY_COLUMNS = [
     "个人主页",
     "研究兴趣",
-    "教育背景",
-    "性别",
-    "语言",
+    "教育经历",
     "H指数",
-    "G指数",
     "i10指数",
     "总被引次数",
-    "评价_H指数",
-    "评价_总被引次数",
     "评价_顶级头衔标识",
-    "评价_i10指数",
     "评价_TotalScore",
-    "成功访问主页",
-    "主页访问方式",
-    "主页访问失败原因",
     "专家姓名验证",
     "姓名验证依据",
     "独立生存状态核验",
@@ -364,17 +358,103 @@ def selection_basis(row: pd.Series) -> str:
     return "暂无公开信息"
 
 
+_ENGLISH_POSITION_LABELS = {
+    "professor emeritus": "荣休教授",
+    "emeritus professor": "荣休教授",
+    "associate professor": "副教授",
+    "assistant professor": "助理教授",
+    "visiting professor": "客座教授",
+    "professor": "教授",
+    "postdoctoral researcher": "博士后",
+    "postdoctoral fellow": "博士后",
+    "research fellow": "研究员",
+    "research scientist": "研究员",
+    "researcher": "研究员",
+    "co-founder": "联合创始人",
+    "cofounder": "联合创始人",
+    "founder": "创始人",
+    "chief executive officer": "CEO",
+    "chief technology officer": "CTO",
+    "chief operating officer": "COO",
+    "chief scientist": "首席科学家",
+    "ceo": "CEO",
+    "cto": "CTO",
+    "coo": "COO",
+    "director": "主任",
+    "dean": "院长",
+}
+_POSITION_PATTERN = re.compile(
+    r"(?P<former>曾任\s*|前任\s*|\bformer\s+)?(?:"
+    r"(?P<chinese>荣休教授|名誉教授|客座教授|访问教授|副教授|助理教授|教授|"
+    r"博士后|副研究员|助理研究员|研究员|首席科学家|科学家|联合创始人|创始人|"
+    r"首席执行官|首席技术官|首席运营官|副总裁|总裁|副主任|主任|副院长|院长|工程师|讲师)"
+    r"|\b(?P<english>" + "|".join(map(re.escape, _ENGLISH_POSITION_LABELS)) + r")\b)",
+    re.IGNORECASE,
+)
+_CHINESE_POSITION_LABELS = {"首席执行官": "CEO", "首席技术官": "CTO", "首席运营官": "COO"}
+
+
+def _delivery_position(value: object) -> str:
+    text = _clean_text(value)
+    labels = []
+    for match in _POSITION_PATTERN.finditer(text):
+        if match.group("english"):
+            label = _ENGLISH_POSITION_LABELS[match.group("english").lower()]
+        else:
+            title = match.group("chinese")
+            label = _CHINESE_POSITION_LABELS.get(title, title)
+        if match.group("former"):
+            label = f"曾任{label}"
+        labels.append(label)
+    return "；".join(dict.fromkeys(labels)) or text
+
+
+_INSTITUTION_TYPE_RULES = (
+    ("企业", r"公司|集团|股份有限|\b(?:inc|corp|corporation|company|limited|ltd|llc|plc|gmbh|ag)\b"),
+    (
+        "医院/临床机构",
+        r"医院|诊所|医疗中心|临床中心|卫生院|\b(?:hospitals?|clinics?|medical cent(?:er|re)s?|"
+        r"health systems?|nhs (?:foundation )?trust)\b",
+    ),
+    (
+        "高校",
+        r"大学|高等专科学校|职业学院|技术学院|师范学院|\b(?:universit(?:y|ies)|colleges?|"
+        r"polytechnics?|université|universität|universidad)\b",
+    ),
+    (
+        "科研院所",
+        r"科学院|研究院|研究所|研究中心|国家实验室|\b(?:research (?:institutes?|cent(?:er|re)s?|laborator(?:y|ies))|"
+        r"national laborator(?:y|ies)|academ(?:y|ies) of (?:\w+ )*sciences|institute (?:of|for)\b)",
+    ),
+    (
+        "政府/非盈利机构",
+        r"政府|委员会|管理局|基金会|学会|协会|非营利|非盈利|\b(?:government|ministry|"
+        r"department of health|commission|foundation|association|non[- ]?profit|united nations)\b",
+    ),
+)
+
+
+def _delivery_institution_type(institution: str) -> str:
+    for affiliation in re.split(r"[；;、|\n]+", institution):
+        for label, pattern in _INSTITUTION_TYPE_RULES:
+            if re.search(pattern, affiliation, flags=re.IGNORECASE):
+                return label
+    return "其他"
+
+
 def build_delivery_dataframe(df: pd.DataFrame, query: str = "") -> pd.DataFrame:
     main_domain, sub_domain = query_domain_parts(query)
     rows = []
     for _, row in remove_non_expert_rows(df).iterrows():
         scholars, units = _split_collaboration(row.get("国内合作学者与单位", ""))
+        institution = _clean_text(row.get("工作单位"))
         rows.append(
             {
                 "姓名": _clean_text(row.get("专家姓名")),
                 "国籍": _clean_text(row.get("国籍")),
-                "所在工作机构": _clean_text(row.get("工作单位")),
-                "职位": _clean_text(row.get("职位")),
+                "所在工作机构": institution,
+                "机构类型": _delivery_institution_type(institution),
+                "职位": _delivery_position(row.get("职位")),
                 "学科领域": _clean_text(row.get("学科领域"), main_domain),
                 "细分领域": normalize_subdomain_membership(
                     _clean_text(row.get("细分领域"), sub_domain)
@@ -388,24 +468,22 @@ def build_delivery_dataframe(df: pd.DataFrame, query: str = "") -> pd.DataFrame:
                 "联系方式": _clean_text(row.get("邮箱/电话")),
                 "国内合作学者": _clean_text(row.get("国内合作学者"), scholars),
                 "国内合作单位": _clean_text(row.get("国内合作单位"), units),
-                "入选依据": selection_basis(row),
+                "所获荣誉/称号": selection_basis(row),
+                "AI+化妆品复合型人才判定": _clean_text(
+                    row.get("AI+化妆品复合型人才判定"),
+                    "待复核",
+                ),
+                "AI+化妆品复合型人才判定依据": _clean_text(
+                    row.get("AI+化妆品复合型人才判定依据")
+                ),
                 "个人主页": _clean_text(row.get("个人主页")),
                 "研究兴趣": _clean_text(row.get("研究兴趣")),
-                "教育背景": _clean_text(row.get("教育背景")),
-                "性别": _clean_text(row.get("性别")),
-                "语言": _clean_text(row.get("语言")),
+                "教育经历": _clean_text(row.get("教育背景")),
                 "H指数": _clean_text(row.get("H指数")),
-                "G指数": _clean_text(row.get("G指数")),
                 "i10指数": _clean_text(row.get("i10指数")),
                 "总被引次数": _clean_text(row.get("总被引次数")),
-                "评价_H指数": _clean_text(row.get("评价_H指数")),
-                "评价_总被引次数": _clean_text(row.get("评价_总被引次数")),
                 "评价_顶级头衔标识": _clean_text(row.get("评价_顶级头衔标识")),
-                "评价_i10指数": _clean_text(row.get("评价_i10指数")),
                 "评价_TotalScore": _clean_text(row.get("评价_TotalScore")),
-                "成功访问主页": _clean_text(row.get("成功访问主页"), "未尝试"),
-                "主页访问方式": _clean_text(row.get("主页访问方式"), "未尝试"),
-                "主页访问失败原因": _clean_text(row.get("主页访问失败原因")),
                 "专家姓名验证": _clean_text(row.get("专家姓名验证"), "待复核"),
                 "姓名验证依据": _clean_text(row.get("姓名验证依据")),
                 "独立生存状态核验": _clean_text(row.get("独立生存状态核验"), "未执行"),
@@ -429,6 +507,7 @@ def build_explanation_dataframe(
         ("抓取逻辑", "身份与状态核验", "通过 OpenAlex、Semantic Scholar 和官方个人主页交叉验证身份；生存状态由独立网页核验层查找讣告、逝世公告等证据，只有确认已故时才剔除。"),
         ("抓取逻辑", "信息补全", "优先访问个人主页补充机构、职位、工作经历、成果、联系方式与国内合作证据。"),
         ("抓取逻辑", "中文交付处理", "最终甲方主表先执行常用术语规范化，再对英文叙述进行批量中文翻译，并生成“中文输出检查”工作表记录残留内容。"),
+        ("抓取逻辑", "AI+化妆品复合人才判定", "最终名单完成补全与核验后，由独立智能体判断每位专家是否同时具备AI能力、化妆品领域能力及明确交叉应用证据。"),
         ("筛选标准", "入选要求", "目标细分领域直接相关；身份可交叉验证；具有高影响力指标、重要成果、奖项、协会身份或行业贡献。"),
         ("筛选标准", "排除规则", "排除明确已故、明显同名错配、领域关联不足、缺乏可追溯来源或信息明显不可靠的候选人。"),
         ("评分逻辑", "综合评价得分", "TotalScore = H指数 + log10(总被引次数) × 15 + i10指数 × 0.2 + 顶级头衔加分。"),
@@ -473,6 +552,8 @@ def build_run_summary_dataframe(df: pd.DataFrame, query: str = "") -> pd.DataFra
         ("疑似已故待复核", count_value("独立生存状态核验", "疑似已故待复核"), "未自动剔除，建议人工复核"),
         ("未发现死亡证据", count_value("独立生存状态核验", "未发现死亡证据"), "独立网页检索未发现明确死亡证据"),
         ("生存状态核验未执行", count_value("独立生存状态核验", "未执行"), "受配置、数量上限或缺少姓名影响"),
+        ("AI+化妆品复合型人才", count_value("AI+化妆品复合型人才判定", "是"), "同时具备两类能力及交叉应用证据"),
+        ("AI+化妆品复合人才待复核", count_value("AI+化妆品复合型人才判定", "待复核"), "现有证据不足或专项智能体未成功返回"),
     ]
     return pd.DataFrame(rows, columns=["项目", "结果", "说明"])
 

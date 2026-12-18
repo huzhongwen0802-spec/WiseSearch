@@ -19,6 +19,7 @@ from .batch_execution import (
     merge_subdomain_statuses,
     retryable_subdomains,
 )
+from .ai_cosmetics_classifier import classify_ai_cosmetics_talent
 from .error_diagnostics import checkpoint_error_updates, diagnose_error
 from .main import run_agent_task
 from .safe_logging import safe_print
@@ -235,6 +236,7 @@ def _merge_output(checkpoint: dict[str, Any], statuses: list[dict[str, Any]], st
         query=query,
     )
     master = _select_balanced(master, requested_subdomains, target_total)
+    master = classify_ai_cosmetics_talent(master, query=query)
 
     output_dir = Path(
         str(checkpoint.get("final_output_dir", "") or "Expert_Results")

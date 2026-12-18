@@ -26,11 +26,11 @@ TRANSLATABLE_COLUMNS = [
     "主要成果",
     "国内合作学者",
     "国内合作单位",
-    "入选依据",
+    "所获荣誉/称号",
+    "AI+化妆品复合型人才判定依据",
     "研究兴趣",
-    "教育背景",
+    "教育经历",
     "领域关联依据",
-    "主页访问失败原因",
     "姓名验证依据",
     "生存状态核验依据",
 ]
@@ -80,14 +80,52 @@ ALLOWED_ENGLISH_TOKENS = {
     "OpenAlex",
 }
 
+EXPERIENCE_COLUMNS = ("工作经历", "教育经历")
+_EXPERIENCE_DATE = r"(?:18|19|20)\d{2}(?:\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?)?)?"
+_EXPERIENCE_DATE_PREFIX = re.compile(
+    rf"^(?P<start>{_EXPERIENCE_DATE})(?!\d)"
+    rf"(?:\s*(?:[-—–~～至到]|to|(?=至今))\s*(?P<end>{_EXPERIENCE_DATE}|至今|现在|present|current)(?!\d))?"
+    r"(?=[\s，,：:]|$|[\u4e00-\u9fff])",
+    re.IGNORECASE,
+)
 
-def normalize_chinese_text(value: Any) -> str:
+
+def _format_experience(value: str) -> str:
+    text = value.strip()
+    if text in {"", "暂无", "暂无公开信息", "未知", "未公开"}:
+        return text
+
+    def format_date(date: str) -> str:
+        date = re.sub(r"\s+", "", date)
+        return date + "年" if date.isdecimal() else date
+
+    lines = []
+    for part in re.split(r"[；;。\n]+", text):
+        entry = part.strip()
+        if not entry:
+            continue
+        match = _EXPERIENCE_DATE_PREFIX.match(entry)
+        if match:
+            period = format_date(match["start"])
+            if match["end"]:
+                end = match["end"]
+                period += "—" + (
+                    "至今" if end.lower() in {"至今", "现在", "present", "current"} else format_date(end)
+                )
+            details = entry[match.end():].lstrip(" ，,：:")
+            entry = f"{period}，{details}" if details else period
+        lines.append(re.sub(r"\s*[,，]\s*", "，", entry).rstrip("。") + "。")
+    return "\n".join(lines)
+
+
+def normalize_chinese_text(value: Any, *, preserve_lines: bool = False) -> str:
     text = str(value or "").strip()
     for pattern, replacement in GLOSSARY_REPLACEMENTS:
         text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
-    text = re.sub(r"\s+", " ", text)
-    text = re.sub(r"\s*;\s*", "；", text)
-    text = re.sub(r"\s*:\s*", "：", text)
+    space = r"[^\S\n]" if preserve_lines else r"\s"
+    text = re.sub(rf"{space}+", " ", text)
+    text = re.sub(rf"{space}*;{space}*", "；", text)
+    text = re.sub(rf"{space}*:{space}*", "：", text)
     return text.strip()
 
 
@@ -116,7 +154,7 @@ def _translation_llm() -> ChatOpenAI | None:
     if not api_key or not api_base:
         return None
     return ChatOpenAI(
-        model=os.environ.get("DELIVERY_TRANSLATION_MODEL", "gpt-5.5"),
+        model=os.environ.get("DELIVERY_TRANSLATION_MODEL", "gemini-4-neon"),
         temperature=0,
         api_key=api_key,
         base_url=api_base,
@@ -143,6 +181,7 @@ def _translate_items(items: list[dict[str, str]], llm: ChatOpenAI) -> dict[str, 
 2. 专家姓名、机构专名、论文名、奖项名可在中文后用括号保留原文。
 3. URL、邮箱、数字、年份、H指数、i10、AI、DNA、RNA、QTL 等缩写保持不变。
 4. 不新增事实，不删除事实，不解释，不总结。
+5. 对工作经历或教育经历，保留条目边界和原有时间，用“时间，机构，职位或学位”的顺序表达。
 """
     payload = json.dumps(items, ensure_ascii=False)
     last_error = None
@@ -178,7 +217,9 @@ def translate_delivery_dataframe(
     work_df = df.copy()
     for column in TRANSLATABLE_COLUMNS:
         if column in work_df.columns:
-            work_df[column] = work_df[column].apply(normalize_chinese_text)
+            work_df[column] = work_df[column].apply(
+                normalize_chinese_text, preserve_lines=column in EXPERIENCE_COLUMNS
+            )
 
     candidates = []
     max_cells = int(os.environ.get("DELIVERY_TRANSLATION_MAX_CELLS", "240"))
@@ -216,7 +257,13 @@ def translate_delivery_dataframe(
                 translated_text = translated.get(item["id"], "").strip()
                 if translated_text:
                     row_index_text, column = item["id"].split(":", 1)
-                    work_df.at[int(row_index_text), column] = normalize_chinese_text(translated_text)
+                    work_df.at[int(row_index_text), column] = normalize_chinese_text(
+                        translated_text, preserve_lines=column in EXPERIENCE_COLUMNS
+                    )
+
+    for column in EXPERIENCE_COLUMNS:
+        if column in work_df.columns:
+            work_df[column] = work_df[column].apply(_format_experience)
 
     audit_rows = []
     for row_index, row in work_df.iterrows():

@@ -642,10 +642,10 @@ with st.expander("🔗 其他数据源补充", expanded=False):
         st.caption(f"已识别 {len(extra_data_source_urls)} 个补充数据源网址。")
     uploaded_supplemental_files = st.file_uploader(
         "上传补充数据文件",
-        type=["pdf", "docx"],
+        type=["pdf", "docx", "xlsx"],
         accept_multiple_files=True,
         help=(
-            "支持 PDF 和 Word DOCX；所有合规文件都会先参与相关性筛选，再由文档压缩智能体整理。"
+            "支持 PDF、Word DOCX 和 Excel XLSX；系统会提取正文与名单候选。"
             "关键事实仍会经过公开来源核验。"
         ),
         key="uploaded_supplemental_files",
